@@ -52,7 +52,7 @@ const DAILY_SLOTS = generateSlots(settings?.slot_length_mins);
 
 useEffect(() => {
 (async () => {
-const { data: studioRow } = await supabase.from('studios').select('*').eq('booking_slug', slug).maybeSingle();
+const { data: studioRow } = await supabase.from('studios').select('id, name, logo_url, tier').eq('booking_slug', slug).maybeSingle();
 if (!studioRow) { setNotFound(true); setLoading(false); return; }
 setStudio(studioRow);
 const [{ data: svc }, { data: instr }, { data: bs }, { data: bd }] = await Promise.all([
