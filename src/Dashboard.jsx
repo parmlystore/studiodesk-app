@@ -307,30 +307,106 @@ return (
 
 function Bookings({ studio }) {
 const [rows, setRows] = useState([]);
+const [clients, setClients] = useState([]);
+const [services, setServices] = useState([]);
 const [linkCopied, setLinkCopied] = useState(false);
-useEffect(() => {
-(async () => {
-const { data } = await supabase.from('appointments').select('*').eq('studio_id', studio.id).order('appointment_date', { ascending: false }).order('appointment_time');
-setRows(data || []);
-})();
-}, [studio]);
+const [showAddAppt, setShowAddAppt] = useState(false);
+const [newApptDate, setNewApptDate] = useState(() => new Date().toISOString().slice(0,10));
+const [newApptTime, setNewApptTime] = useState('09:00');
+const [newApptServiceId, setNewApptServiceId] = useState('');
+const [newApptClientId, setNewApptClientId] = useState('');
+const [newClientName, setNewClientName] = useState('');
+const [newClientPhone, setNewClientPhone] = useState('');
+const [addApptError, setAddApptError] = useState('');
+
+async function load() {
+const [{ data: appts }, { data: cls }, { data: svc }] = await Promise.all([
+supabase.from('appointments').select('*').eq('studio_id', studio.id).order('appointment_date', { ascending: false }).order('appointment_time'),
+supabase.from('clients').select('*').eq('studio_id', studio.id).order('name'),
+supabase.from('services').select('*').eq('studio_id', studio.id).order('sort_order'),
+]);
+setRows(appts || []);
+setClients(cls || []);
+setServices(svc || []);
+if (!newApptServiceId && svc && svc.length) setNewApptServiceId(svc[0].id);
+}
+useEffect(() => { load(); }, [studio]);
+
+function clientName(id) {
+const c = clients.find(c => c.id === id);
+return c ? c.name : '—';
+}
+
+async function addManualAppt() {
+if (!newApptDate || !newApptTime) return;
+const svc = services.find(s => s.id === newApptServiceId);
+if (!svc) { setAddApptError('Add a service to your price list first.'); return; }
+setAddApptError('');
+let clientId = newApptClientId;
+if (!clientId) {
+if (!newClientName) { setAddApptError('Select a client or enter a new client name.'); return; }
+const { data: newClient, error: clientErr } = await supabase.from('clients').insert({ studio_id: studio.id, name: newClientName, phone: newClientPhone || null }).select().single();
+if (clientErr) { setAddApptError(clientErr.message); return; }
+clientId = newClient.id;
+}
+const reference = 'SD-' + Math.random().toString(36).slice(2, 8).toUpperCase();
+const { error } = await supabase.from('appointments').insert({
+studio_id: studio.id,
+client_id: clientId,
+service_id: svc.id,
+reference,
+appointment_date: newApptDate,
+appointment_time: newApptTime,
+duration_mins: svc.duration_mins || 60,
+price: svc.price,
+service_name: svc.name,
+});
+if (error) { setAddApptError(error.message.includes('unique') ? 'That time slot is already booked.' : error.message); return; }
+setNewApptClientId(''); setNewClientName(''); setNewClientPhone(''); setNewApptTime('09:00'); setShowAddAppt(false);
+load();
+}
+
 return (
 <>
 <div className="page-head" style={{display:'flex', justifyContent:'space-between', alignItems:'flex-start'}}>
 <div><span className="eyebrow">Bookings</span><h1>Upcoming &amp; past classes</h1></div>
+<div style={{display:'flex', gap:10}}>
+<button className="btn btn-outline" onClick={() => setShowAddAppt(true)}>+ Manual</button>
 {studio.tier === 'basic' ? (
 <span className="sub" style={{fontSize:'0.8rem'}}>Online booking is a Pro feature — upgrade to get your booking link.</span>
 ) : (
 <button className="btn btn-outline" onClick={() => { navigator.clipboard.writeText(`https://app.studiodesk.store/book/${studio.booking_slug}`); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000); }}>🔗 {linkCopied ? 'Copied!' : 'Booking Link'}</button>
 )}
 </div>
+</div>
+{showAddAppt && (
+<div className="manual-form">
+<div className="two-col">
+<div className="field"><label>Date</label><input type="date" value={newApptDate} onChange={e => setNewApptDate(e.target.value)} /></div>
+<div className="field"><label>Time</label><input type="time" value={newApptTime} onChange={e => setNewApptTime(e.target.value)} /></div>
+</div>
+<div className="field"><label>Client</label><select value={newApptClientId} onChange={e => setNewApptClientId(e.target.value)}><option value="">+ New client</option>{clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+{!newApptClientId && (
+<div className="two-col">
+<div className="field"><label>New client name</label><input value={newClientName} onChange={e => setNewClientName(e.target.value)} /></div>
+<div className="field"><label>Phone</label><input value={newClientPhone} onChange={e => setNewClientPhone(e.target.value)} /></div>
+</div>
+)}
+<div className="field"><label>Class</label><select value={newApptServiceId} onChange={e => setNewApptServiceId(e.target.value)}>{services.map(s => <option key={s.id} value={s.id}>{s.name} (${Number(s.price).toFixed(0)})</option>)}{services.length === 0 && <option value="">Add a class first</option>}</select></div>
+{addApptError && <div className="error-msg">{addApptError}</div>}
+<div style={{display:'flex', gap:10, justifyContent:'flex-end'}}>
+<button className="btn btn-outline" onClick={() => { setShowAddAppt(false); setAddApptError(''); }}>Cancel</button>
+<button className="btn btn-solid" disabled={!services.length} onClick={addManualAppt}>Add booking</button>
+</div>
+</div>
+)}
 <table>
-<thead><tr><th>Date</th><th>Time</th><th>Class</th><th>Price</th><th>Status</th></tr></thead>
+<thead><tr><th>Date</th><th>Time</th><th>Class</th><th>Client</th><th>Price</th><th>Status</th></tr></thead>
 <tbody>
 {rows.map(r => (
-<tr key={r.id}><td>{r.appointment_date}</td><td>{r.appointment_time}</td><td>{r.service_name}</td><td>${Number(r.price).toFixed(0)}</td><td>{r.status}</td></tr>
+<tr key={r.id}><td>{r.appointment_date}</td><td>{r.appointment_time}</td><td>{r.service_name}</td><td>{clientName(r.client_id)}</td><td>${Number(r.price).toFixed(0)}</td><td>{r.status}</td></tr>
 ))}
-{rows.length === 0 && <tr><td colSpan={5}>No bookings yet.</td></tr>}
+{rows.length === 0 && <tr><td colSpan={6}>No bookings yet.</td></tr>}
 </tbody>
 </table>
 </>
